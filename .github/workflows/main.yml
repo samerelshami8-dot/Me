@@ -1,4 +1,4 @@
-name: Android Debug APK
+name: Android APK
 
 on:
   push:
@@ -28,12 +28,19 @@ jobs:
         with:
           gradle-version: '9.9.4'
 
-      - name: Build debug APK
-        run: gradle assembleDebug --stacktrace
+      - name: Build debug and release APKs
+        run: gradle assembleDebug assembleRelease --stacktrace
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v7
         with:
           name: app-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release APK
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error

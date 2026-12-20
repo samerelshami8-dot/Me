@@ -1,5 +1,7 @@
 package com.jack.youtuberadio.radio
 
+import com.jack.youtuberadio.data.RadioStation
+import com.jack.youtuberadio.data.ResolvedStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -14,28 +16,15 @@ import org.schabi.newpipe.extractor.stream.StreamInfoItem
 import org.schabi.newpipe.extractor.stream.StreamType
 import java.util.concurrent.TimeUnit
 
-data class RadioStation(
-    val id: String,
-    val name: String,
-    val subtitle: String,
-    val youtubeUrl: String,
-    val isLive: Boolean = true,
-)
-
-data class ResolvedStream(
-    val title: String,
-    val uploader: String,
-    val streamUrl: String,
-    val isLiveHls: Boolean,
-    val thumbnailUrl: String?,
-)
-
 object YouTubeRadioExtractor {
 
-    private val client = OkHttpClient.Builder()
+    const val USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
+
+    val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .callTimeout(25, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
         .followRedirects(true)
         .build()
 
@@ -52,6 +41,24 @@ object YouTubeRadioExtractor {
         }
     }
 
+    private fun StreamInfoItem.isLiveItem() =
+        streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM
+
+    /** Finds the URL to play for a station: its fixed URL, or the first live result of its query. */
+    suspend fun resolveStationUrl(station: RadioStation): Result<String> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (station.youtubeUrl.isNotBlank()) return@runCatching station.youtubeUrl
+                val query = requireNotNull(station.searchQuery) { "Station has no URL." }
+                ensureInit()
+                val search = ServiceList.YouTube.getSearchExtractor(query)
+                search.fetchPage()
+                val items = search.initialPage.items.filterIsInstance<StreamInfoItem>()
+                val pick = items.firstOrNull { it.isLiveItem() } ?: items.firstOrNull()
+                requireNotNull(pick) { "No live stream found." }.url
+            }
+        }
+
     suspend fun resolveStream(youtubeUrl: String): Result<ResolvedStream> =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -60,13 +67,11 @@ object YouTubeRadioExtractor {
                 extractor.fetchPage()
 
                 val hlsUrl = extractor.hlsUrl.orEmpty()
-                val bestAudioUrl = extractor.audioStreams
+                val bestAudio = extractor.audioStreams
                     .filter { it.content.isNotBlank() }
                     .maxByOrNull { it.averageBitrate }
-                    ?.content
-                    .orEmpty()
 
-                val finalUrl = hlsUrl.ifBlank { bestAudioUrl }
+                val finalUrl = hlsUrl.ifBlank { bestAudio?.content.orEmpty() }
                 require(finalUrl.isNotBlank()) { "No playable audio stream found for this URL." }
 
                 val thumb = extractor.thumbnails.maxByOrNull { it.width }?.url
@@ -77,36 +82,34 @@ object YouTubeRadioExtractor {
                     streamUrl = finalUrl,
                     isLiveHls = hlsUrl.isNotBlank(),
                     thumbnailUrl = thumb,
+                    fileExtension = if (hlsUrl.isNotBlank()) "ts" else (bestAudio?.format?.suffix ?: "m4a"),
                 )
             }
         }
 
-    suspend fun searchYouTube(query: String): Result<List<RadioStation>> =
+    suspend fun searchYouTube(query: String, liveOnly: Boolean): Result<List<RadioStation>> =
         withContext(Dispatchers.IO) {
             runCatching {
                 ensureInit()
-                val searchExtractor = ServiceList.YouTube.getSearchExtractor(query)
+                val searchExtractor = ServiceList.YouTube.getSearchExtractor(
+                    if (liveOnly) "$query live" else query,
+                )
                 searchExtractor.fetchPage()
 
                 searchExtractor.initialPage.items
                     .filterIsInstance<StreamInfoItem>()
-                    .sortedByDescending {
-                        it.streamType == StreamType.LIVE_STREAM ||
-                            it.streamType == StreamType.AUDIO_LIVE_STREAM
-                    }
+                    .filter { !liveOnly || it.isLiveItem() }
+                    .sortedByDescending { it.isLiveItem() }
                     .distinctBy { it.url }
-                    .take(15)
+                    .take(25)
                     .map { item ->
-                        val live = item.streamType == StreamType.LIVE_STREAM ||
-                            item.streamType == StreamType.AUDIO_LIVE_STREAM
+                        val live = item.isLiveItem()
                         RadioStation(
-                            id = item.url.hashCode().toString(),
+                            id = "yt_" + item.url.hashCode().toString(),
                             name = item.name.orEmpty(),
-                            subtitle = buildString {
-                                append(item.uploaderName ?: "YouTube")
-                                if (live) append(" • LIVE")
-                            },
+                            subtitle = item.uploaderName ?: "YouTube",
                             youtubeUrl = item.url,
+                            thumbnailUrl = item.thumbnails.maxByOrNull { it.width }?.url,
                             isLive = live,
                         )
                     }
@@ -141,11 +144,7 @@ private class OkHttpDownloader(
         }
 
         if (!hasUserAgent) {
-            builder.header(
-                "User-Agent",
-                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
-                    "(KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36",
-            )
+            builder.header("User-Agent", YouTubeRadioExtractor.USER_AGENT)
         }
 
         val response = client.newCall(builder.build()).execute()

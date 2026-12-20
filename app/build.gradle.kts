@@ -16,13 +16,15 @@ android {
         applicationId = "com.jack.youtuberadio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "2.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            // Signed with the debug key so the release APK installs directly.
+            signingConfig = signingConfigs.getByName("debug")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
@@ -60,6 +62,8 @@ dependencies {
 
     implementation(libs.newpipe.extractor)
     implementation(libs.okhttp)
+    implementation(libs.coil.compose)
+    implementation(libs.coil.network.okhttp)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 }

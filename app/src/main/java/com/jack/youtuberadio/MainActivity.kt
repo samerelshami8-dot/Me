@@ -9,7 +9,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
-import com.jack.youtuberadio.radio.RadioScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.runtime.getValue
+import com.jack.youtuberadio.radio.RadioViewModel
+import com.jack.youtuberadio.ui.AppRoot
 import com.jack.youtuberadio.ui.theme.YouTubeRadioTheme
 
 class MainActivity : ComponentActivity() {
@@ -32,8 +36,10 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            YouTubeRadioTheme {
-                RadioScreen()
+            val vm: RadioViewModel = viewModel()
+            val state by vm.uiState.collectAsStateWithLifecycle()
+            YouTubeRadioTheme(themeMode = state.themeMode, dynamicColor = state.dynamicColor) {
+                AppRoot(vm = vm, state = state)
             }
         }
     }

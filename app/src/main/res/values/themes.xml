@@ -1,3 +1,5 @@
 <resources>
-    <style name="Theme.YouTubeRadio" parent="android:Theme.Material.NoActionBar" />
+    <style name="Theme.YouTubeRadio" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0E0F13</item>
+    </style>
 </resources>
