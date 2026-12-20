@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Pause
@@ -38,7 +39,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -56,7 +57,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 fun RadioScreen(
     viewModel: RadioViewModel = viewModel(),
 ) {
-    val state by viewModel.uiState.collectAsState()
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
     var query by remember { mutableStateOf("") }
 
     Scaffold(
@@ -134,6 +135,15 @@ fun RadioScreen(
                     }
 
                     Spacer(modifier = Modifier.width(12.dp))
+
+                    val current = state.currentStation
+                    if (!state.isLoading && current != null &&
+                        state.stations.none { it.youtubeUrl == current.youtubeUrl }
+                    ) {
+                        IconButton(onClick = { viewModel.saveCurrentStation() }) {
+                            Icon(Icons.Default.BookmarkAdd, contentDescription = "Save current station")
+                        }
+                    }
 
                     if (state.isLoading) {
                         CircularProgressIndicator(
@@ -215,13 +225,17 @@ fun RadioScreen(
                         }
                     }
 
-                    items(state.searchResults, key = { "search_${it.id}" }) { station ->
+                    items(state.searchResults, key = { "search_${it.youtubeUrl}" }) { station ->
                         StationRow(
                             station = station,
                             isSelected = state.currentStation?.youtubeUrl == station.youtubeUrl,
                             onPlay = { viewModel.playStation(station) },
                             trailingAction = {
-                                IconButton(onClick = { viewModel.saveStation(station) }) {
+                                val saved = state.stations.any { it.youtubeUrl == station.youtubeUrl }
+                                IconButton(
+                                    enabled = !saved,
+                                    onClick = { viewModel.saveStation(station) },
+                                ) {
                                     Icon(Icons.Default.Add, contentDescription = "Save station")
                                 }
                             },
@@ -239,7 +253,17 @@ fun RadioScreen(
                     )
                 }
 
-                items(state.stations, key = { it.id }) { station ->
+                if (state.stations.isEmpty()) {
+                    item {
+                        Text(
+                            text = "No saved stations yet. Search above and tap + to save one.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                items(state.stations, key = { "saved_${it.id}" }) { station ->
                     StationRow(
                         station = station,
                         isSelected = state.currentStation?.youtubeUrl == station.youtubeUrl,

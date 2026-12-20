@@ -94,6 +94,7 @@ object YouTubeRadioExtractor {
                         it.streamType == StreamType.LIVE_STREAM ||
                             it.streamType == StreamType.AUDIO_LIVE_STREAM
                     }
+                    .distinctBy { it.url }
                     .take(15)
                     .map { item ->
                         val live = item.streamType == StreamType.LIVE_STREAM ||
@@ -118,8 +119,11 @@ private class OkHttpDownloader(
 ) : Downloader() {
 
     override fun execute(request: Request): Response {
+        val method = request.httpMethod().uppercase()
+        val body = request.dataToSend()?.toRequestBody()
+            ?: if (method == "POST" || method == "PUT" || method == "PATCH") ByteArray(0).toRequestBody() else null
         val builder = okhttp3.Request.Builder()
-            .method(request.httpMethod(), request.dataToSend()?.toRequestBody())
+            .method(method, body)
             .url(request.url())
 
         var hasUserAgent = false
@@ -150,12 +154,14 @@ private class OkHttpDownloader(
             throw ReCaptchaException("reCaptcha Challenge requested", request.url())
         }
 
-        return Response(
-            response.code,
-            response.message,
-            response.headers.toMultimap(),
-            response.body?.string(),
-            response.request.url.toString(),
-        )
+        return response.use { r ->
+            Response(
+                r.code,
+                r.message,
+                r.headers.toMultimap(),
+                r.body.string(),
+                r.request.url.toString(),
+            )
+        }
     }
 }

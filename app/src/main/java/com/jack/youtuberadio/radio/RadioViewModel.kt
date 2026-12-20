@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -44,6 +45,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
+    private var pendingStation: RadioStation? = null
 
     init {
         val token = SessionToken(
@@ -57,9 +59,18 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { future.get() }.onSuccess { mc ->
                     controller = mc
                     _uiState.update { it.copy(isPlaying = mc.isPlaying) }
+                    pendingStation?.let { pending ->
+                        pendingStation = null
+                        playStation(pending)
+                    }
                     mc.addListener(object : Player.Listener {
                         override fun onIsPlayingChanged(isPlaying: Boolean) {
-                            _uiState.update { it.copy(isPlaying = isPlaying) }
+                            _uiState.update {
+                                it.copy(
+                                    isPlaying = isPlaying,
+                                    errorMessage = if (isPlaying) null else it.errorMessage,
+                                )
+                            }
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
@@ -71,6 +82,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                             }
                         }
                     })
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(errorMessage = "Could not start player: ${err.localizedMessage ?: "unknown error"}")
+                    }
                 }
             },
             ContextCompat.getMainExecutor(application),
@@ -78,8 +93,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playStation(station: RadioStation) {
-        val mc = controller ?: run {
-            _uiState.update { it.copy(errorMessage = "Player service not ready yet.") }
+        if (controller == null) {
+            // The media session is still connecting; play as soon as it is ready.
+            pendingStation = station
+            _uiState.update { it.copy(isLoading = true, errorMessage = null, currentStation = station) }
             return
         }
 
@@ -94,6 +111,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
             YouTubeRadioExtractor.resolveStream(station.youtubeUrl)
                 .onSuccess { resolved ->
+                    val mc = controller ?: run {
+                        _uiState.update { it.copy(isLoading = false, errorMessage = "Player is not ready.") }
+                        return@onSuccess
+                    }
                     val metadata = MediaMetadata.Builder()
                         .setTitle(resolved.title)
                         .setArtist(resolved.uploader)
@@ -134,7 +155,20 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
     fun togglePlayPause() {
         val mc = controller ?: return
-        if (mc.isPlaying) mc.pause() else mc.play()
+        when {
+            mc.isPlaying -> mc.pause()
+            mc.playbackState == Player.STATE_IDLE || mc.playbackState == Player.STATE_ENDED ->
+                _uiState.value.currentStation?.let { playStation(it) }
+            else -> mc.play()
+        }
+    }
+
+    fun saveCurrentStation() {
+        val station = _uiState.value.currentStation ?: return
+        val title = _uiState.value.nowPlayingTitle
+        saveStation(
+            if (station.name == "Custom Stream" && title.isNotBlank()) station.copy(name = title) else station,
+        )
     }
 
     fun searchOrTune(input: String) {
@@ -143,7 +177,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
 
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             val station = RadioStation(
-                id = trimmed.hashCode().toString(),
+                id = "custom_${trimmed.hashCode()}",
                 name = "Custom Stream",
                 subtitle = trimmed,
                 youtubeUrl = trimmed,
@@ -156,7 +190,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(isSearching = true, errorMessage = null) }
             YouTubeRadioExtractor.searchYouTube("$trimmed live radio")
                 .onSuccess { results ->
-                    _uiState.update { it.copy(isSearching = false, searchResults = results) }
+                    _uiState.update {
+                        it.copy(
+                            isSearching = false,
+                            searchResults = results,
+                            errorMessage = if (results.isEmpty()) "No results found." else null,
+                        )
+                    }
                 }
                 .onFailure { err ->
                     _uiState.update {
@@ -204,7 +244,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                         ),
                     )
                 }
-            }
+            }.distinctBy { it.id }
         }.getOrElse { defaultStations() }
     }
 
@@ -221,10 +261,11 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
                 },
             )
         }
-        prefs.edit().putString("stations_json", arr.toString()).apply()
+        prefs.edit { putString("stations_json", arr.toString()) }
     }
 
     override fun onCleared() {
+        controller = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
     }
