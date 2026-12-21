@@ -44,18 +44,17 @@ object YouTubeRadioExtractor {
     private fun StreamInfoItem.isLiveItem() =
         streamType == StreamType.LIVE_STREAM || streamType == StreamType.AUDIO_LIVE_STREAM
 
-    /** Finds the URL to play for a station: its fixed URL, or the first live result of its query. */
-    suspend fun resolveStationUrl(station: RadioStation): Result<String> =
+    /** Searches the station's query and returns the first live result's URL and thumbnail. */
+    suspend fun searchLive(query: String): Result<Pair<String, String?>> =
         withContext(Dispatchers.IO) {
             runCatching {
-                if (station.youtubeUrl.isNotBlank()) return@runCatching station.youtubeUrl
-                val query = requireNotNull(station.searchQuery) { "Station has no URL." }
                 ensureInit()
                 val search = ServiceList.YouTube.getSearchExtractor(query)
                 search.fetchPage()
                 val items = search.initialPage.items.filterIsInstance<StreamInfoItem>()
                 val pick = items.firstOrNull { it.isLiveItem() } ?: items.firstOrNull()
-                requireNotNull(pick) { "No live stream found." }.url
+                requireNotNull(pick) { "No live stream found." }
+                pick.url to pick.thumbnails.maxByOrNull { it.width }?.url
             }
         }
 
@@ -67,22 +66,27 @@ object YouTubeRadioExtractor {
                 extractor.fetchPage()
 
                 val hlsUrl = extractor.hlsUrl.orEmpty()
+                val muxed = extractor.videoStreams
+                    .filter { it.content.isNotBlank() && !it.isVideoOnly }
+                    .maxByOrNull { it.height.coerceAtMost(480) }
                 val bestAudio = extractor.audioStreams
                     .filter { it.content.isNotBlank() }
                     .maxByOrNull { it.averageBitrate }
 
-                val finalUrl = hlsUrl.ifBlank { bestAudio?.content.orEmpty() }
-                require(finalUrl.isNotBlank()) { "No playable audio stream found for this URL." }
-
-                val thumb = extractor.thumbnails.maxByOrNull { it.width }?.url
+                val finalUrl = when {
+                    hlsUrl.isNotBlank() -> hlsUrl
+                    muxed != null -> muxed.content
+                    else -> bestAudio?.content.orEmpty()
+                }
+                require(finalUrl.isNotBlank()) { "No playable stream found for this URL." }
 
                 ResolvedStream(
                     title = extractor.name.ifBlank { "YouTube Radio" },
                     uploader = extractor.uploaderName.orEmpty(),
                     streamUrl = finalUrl,
                     isLiveHls = hlsUrl.isNotBlank(),
-                    thumbnailUrl = thumb,
-                    fileExtension = if (hlsUrl.isNotBlank()) "ts" else (bestAudio?.format?.suffix ?: "m4a"),
+                    thumbnailUrl = extractor.thumbnails.maxByOrNull { it.width }?.url,
+                    hasVideo = hlsUrl.isNotBlank() || muxed != null,
                 )
             }
         }

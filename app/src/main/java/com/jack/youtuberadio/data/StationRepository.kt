@@ -27,6 +27,31 @@ class StationRepository(context: Context) {
         get() = prefs.getBoolean(KEY_DYNAMIC, false)
         set(value) = prefs.edit { putBoolean(KEY_DYNAMIC, value) }
 
+    /** Cached live video URL + thumbnail for search-based stations, so they start fast and show artwork. */
+    fun cachedResolution(key: String, maxAgeMs: Long): Pair<String, String?>? {
+        val raw = prefs.getString("res_" + key, null) ?: return null
+        return runCatching {
+            val o = JSONObject(raw)
+            if (System.currentTimeMillis() - o.getLong("t") > maxAgeMs) null
+            else o.getString("url") to o.optString("thumb", "").ifBlank { null }
+        }.getOrNull()
+    }
+
+    fun cachedThumb(key: String): String? = runCatching {
+        prefs.getString("res_" + key, null)?.let { JSONObject(it).optString("thumb", "").ifBlank { null } }
+    }.getOrNull()
+
+    fun saveResolution(key: String, url: String, thumb: String?) {
+        prefs.edit {
+            putString(
+                "res_" + key,
+                JSONObject().put("url", url).put("thumb", thumb ?: "").put("t", System.currentTimeMillis()).toString(),
+            )
+        }
+    }
+
+    fun clearResolution(key: String) = prefs.edit { remove("res_" + key) }
+
     private fun read(key: String): List<RadioStation> {
         val raw = prefs.getString(key, null) ?: return emptyList()
         return runCatching {
@@ -41,6 +66,7 @@ class StationRepository(context: Context) {
                             subtitle = o.optString("subtitle", "YouTube"),
                             youtubeUrl = o.optString("youtubeUrl", ""),
                             searchQuery = o.optString("searchQuery", "").ifBlank { null },
+                            streamUrl = o.optString("streamUrl", ""),
                             thumbnailUrl = o.optString("thumbnailUrl", "").ifBlank { null },
                             category = o.optString("category", "").let { c ->
                                 StationCategory.entries.firstOrNull { it.name == c }
@@ -63,6 +89,7 @@ class StationRepository(context: Context) {
                     put("subtitle", s.subtitle)
                     put("youtubeUrl", s.youtubeUrl)
                     put("searchQuery", s.searchQuery ?: "")
+                    put("streamUrl", s.streamUrl)
                     put("thumbnailUrl", s.thumbnailUrl ?: "")
                     put("category", s.category?.name ?: "")
                     put("isLive", s.isLive)

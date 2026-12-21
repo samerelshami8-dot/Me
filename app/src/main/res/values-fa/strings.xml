@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">رادیو یوتیوب</string>
-    <string name="tab_discover">کشف</string>
+    <string name="tab_discover">خانه</string>
     <string name="tab_search">جستجو</string>
     <string name="tab_library">کتابخانه</string>
     <string name="tab_recordings">ضبط‌ها</string>
@@ -27,7 +27,7 @@
     <string name="library_empty">روی قلب هر ایستگاه بزن تا اینجا ذخیره شود.</string>
     <string name="recents_empty">هنوز چیزی پخش نشده.</string>
     <string name="clear">پاک کردن</string>
-    <string name="recordings_empty">هنوز ضبطی نداری. پلیر را باز کن و هنگام پخش، دکمه‌ی ضبط را بزن.</string>
+    <string name="recordings_empty">هنوز ضبطی نداری. پلیر را باز کن و هنگام پخش، دکمه‌ی ضبط را بزن. فایل‌ها در پوشه‌ی Music/YouTube Radio هم ذخیره می‌شوند.</string>
     <string name="recording_now">در حال ضبط</string>
     <string name="record">ضبط</string>
     <string name="stop_recording">توقف ضبط</string>
@@ -68,4 +68,32 @@
     <string name="open_player">باز کردن پلیر</string>
     <string name="recording_notification">در حال ضبط %1$s</string>
     <string name="recording_channel">ضبط‌ها</string>
+    <string name="greeting_morning">صبح بخیر</string>
+    <string name="greeting_afternoon">ظهر بخیر</string>
+    <string name="greeting_evening">عصر بخیر</string>
+    <string name="greeting_night">شب بخیر</string>
+    <string name="filter_all">همه</string>
+    <string name="filter_youtube">یوتیوب</string>
+    <string name="filter_radio">رادیو</string>
+    <string name="recently_played">اخیراً پخش‌شده</string>
+    <string name="radio_top">محبوب‌ترین رادیوهای دنیا</string>
+    <string name="radio_persian">رادیوهای فارسی</string>
+    <string name="radio_news">رادیوهای خبری</string>
+    <string name="radio_jazz">رادیوهای جاز</string>
+    <string name="radio_pop">رادیوهای پاپ</string>
+    <string name="radio_classical">رادیوهای کلاسیک</string>
+    <string name="radio_chill">رادیوهای آرام</string>
+    <string name="radio_arabic">رادیوهای عربی</string>
+    <string name="radio_turkish">رادیوهای ترکی</string>
+    <string name="section_youtube">زنده‌های یوتیوب</string>
+    <string name="section_radio">رادیوهای اینترنتی</string>
+    <string name="browse_all">مرور همه</string>
+    <string name="video">ویدیو</string>
+    <string name="artwork">کاور</string>
+    <string name="playing_from">در حال پخش از</string>
+    <string name="saving_recording">در حال ذخیره‌ی ضبط…</string>
+    <string name="recording_saved_to">در Music/YouTube Radio ذخیره شد</string>
+    <string name="internet_radio">رادیوی اینترنتی</string>
+    <string name="minimize">کوچک کردن</string>
+    <string name="loading">در حال بارگذاری…</string>
 </resources>

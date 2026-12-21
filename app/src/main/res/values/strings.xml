@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">YouTube Radio</string>
-    <string name="tab_discover">Discover</string>
+    <string name="tab_discover">Home</string>
     <string name="tab_search">Search</string>
     <string name="tab_library">Library</string>
     <string name="tab_recordings">Recordings</string>
@@ -27,7 +27,7 @@
     <string name="library_empty">Tap the heart on any station to save it here.</string>
     <string name="recents_empty">Nothing played yet.</string>
     <string name="clear">Clear</string>
-    <string name="recordings_empty">No recordings yet. Open the player and tap Record while a station is playing.</string>
+    <string name="recordings_empty">No recordings yet. Open the player and tap Record while a station is playing. Files are also saved to Music/YouTube Radio.</string>
     <string name="recording_now">Recording</string>
     <string name="record">Record</string>
     <string name="stop_recording">Stop recording</string>
@@ -68,4 +68,32 @@
     <string name="open_player">Open player</string>
     <string name="recording_notification">Recording %1$s</string>
     <string name="recording_channel">Recordings</string>
+    <string name="greeting_morning">Good morning</string>
+    <string name="greeting_afternoon">Good afternoon</string>
+    <string name="greeting_evening">Good evening</string>
+    <string name="greeting_night">Good night</string>
+    <string name="filter_all">All</string>
+    <string name="filter_youtube">YouTube</string>
+    <string name="filter_radio">Radio</string>
+    <string name="recently_played">Recently played</string>
+    <string name="radio_top">Top radio worldwide</string>
+    <string name="radio_persian">Persian radio</string>
+    <string name="radio_news">News radio</string>
+    <string name="radio_jazz">Jazz radio</string>
+    <string name="radio_pop">Pop radio</string>
+    <string name="radio_classical">Classical radio</string>
+    <string name="radio_chill">Chillout radio</string>
+    <string name="radio_arabic">Arabic radio</string>
+    <string name="radio_turkish">Turkish radio</string>
+    <string name="section_youtube">YouTube live</string>
+    <string name="section_radio">Internet radio</string>
+    <string name="browse_all">Browse all</string>
+    <string name="video">Video</string>
+    <string name="artwork">Cover</string>
+    <string name="playing_from">PLAYING FROM</string>
+    <string name="saving_recording">Saving recording…</string>
+    <string name="recording_saved_to">Saved to Music/YouTube Radio</string>
+    <string name="internet_radio">Internet radio</string>
+    <string name="minimize">Minimize</string>
+    <string name="loading">Loading…</string>
 </resources>

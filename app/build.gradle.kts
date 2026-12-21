@@ -16,8 +16,8 @@ android {
         applicationId = "com.jack.youtuberadio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.0"
+        versionCode = 4
+        versionName = "3.0"
     }
 
     buildTypes {
@@ -62,8 +62,9 @@ dependencies {
 
     implementation(libs.newpipe.extractor)
     implementation(libs.okhttp)
-    implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.palette)
 
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 }

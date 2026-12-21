@@ -6,12 +6,19 @@ import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
+import android.content.Context
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
+import com.jack.youtuberadio.recording.StreamRecorder
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.jack.youtuberadio.MainActivity
 
+@OptIn(UnstableApi::class)
 class RadioPlaybackService : MediaSessionService() {
 
     private var mediaSession: MediaSession? = null
@@ -29,7 +36,19 @@ class RadioPlaybackService : MediaSessionService() {
             .setBufferDurationsMs(30_000, 120_000, 2_500, 5_000)
             .build()
 
-        val player = ExoPlayer.Builder(this)
+        // Every decoded PCM buffer also goes to the recorder (records exactly what you hear).
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioOutputPlaybackParams: Boolean,
+            ): AudioSink =
+                DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(StreamRecorder.sink)))
+                    .build()
+        }
+
+        val player = ExoPlayer.Builder(this, renderersFactory)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
             .setWakeMode(C.WAKE_MODE_NETWORK)
@@ -58,6 +77,7 @@ class RadioPlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        StreamRecorder.stop(this)
         mediaSession?.run {
             player.release()
             release()

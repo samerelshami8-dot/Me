@@ -7,6 +7,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
@@ -16,12 +17,14 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.jack.youtuberadio.R
+import com.jack.youtuberadio.data.RadioBrowser
 import com.jack.youtuberadio.data.RadioStation
 import com.jack.youtuberadio.data.RecordingFile
-import com.jack.youtuberadio.data.ResolvedStream
+import com.jack.youtuberadio.data.StationCatalog
 import com.jack.youtuberadio.data.StationRepository
-import com.jack.youtuberadio.recording.RecordingService
+import com.jack.youtuberadio.data.youtubeThumb
 import com.jack.youtuberadio.recording.RecordingState
+import com.jack.youtuberadio.recording.StreamRecorder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -37,18 +40,22 @@ data class RadioUiState(
     val favorites: List<RadioStation> = emptyList(),
     val recents: List<RadioStation> = emptyList(),
     val searchResults: List<RadioStation> = emptyList(),
+    val radioResults: List<RadioStation> = emptyList(),
     val hasSearched: Boolean = false,
     val liveOnly: Boolean = true,
+    val radioShelves: Map<RadioBrowser.Shelf, List<RadioStation>> = emptyMap(),
+    val thumbs: Map<String, String> = emptyMap(),
     val currentStation: RadioStation? = null,
     val nowPlayingTitle: String = "",
-    val nowPlayingUploader: String = "",
+    val nowPlayingSubtitle: String = "",
     val artworkUrl: String? = null,
-    val isLiveHls: Boolean = false,
+    val isLive: Boolean = false,
+    val hasVideo: Boolean = false,
+    val showVideo: Boolean = false,
     val isPlaying: Boolean = false,
     val isLoading: Boolean = false,
     val isSearching: Boolean = false,
     val errorMessage: String? = null,
-    val canRecord: Boolean = false,
     val recording: RecordingState = RecordingState(),
     val recordings: List<RecordingFile> = emptyList(),
     val sleepTimerEndsAt: Long? = null,
@@ -67,56 +74,24 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             recents = repo.loadRecents(),
             themeMode = repo.themeMode,
             dynamicColor = repo.dynamicColor,
+            thumbs = StationCatalog.stations
+                .filter { it.searchQuery != null }
+                .mapNotNull { s -> repo.cachedThumb(s.key)?.let { s.key to it } }
+                .toMap(),
         ),
     )
     val uiState: StateFlow<RadioUiState> = _uiState.asStateFlow()
 
+    private val _player = MutableStateFlow<Player?>(null)
+    /** The media controller, for showing video in a PlayerView. */
+    val player: StateFlow<Player?> = _player.asStateFlow()
+
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var pendingStation: RadioStation? = null
-    private var lastResolved: ResolvedStream? = null
     private var playJob: Job? = null
     private var sleepJob: Job? = null
     private var retriedOnce = false
-
-    init {
-        connectController()
-        refreshRecordings()
-        viewModelScope.launch {
-            var wasRecording = false
-            RecordingService.state.collect { rec ->
-                _uiState.update { it.copy(recording = rec) }
-                if (wasRecording && !rec.isRecording) refreshRecordings()
-                wasRecording = rec.isRecording
-            }
-        }
-    }
-
-    private fun connectController() {
-        val token = SessionToken(app, ComponentName(app, RadioPlaybackService::class.java))
-        val future = MediaController.Builder(app, token).buildAsync()
-        controllerFuture = future
-        future.addListener(
-            {
-                runCatching { future.get() }
-                    .onSuccess { mc ->
-                        controller = mc
-                        _uiState.update { it.copy(isPlaying = mc.isPlaying) }
-                        mc.addListener(playerListener)
-                        pendingStation?.let { pending ->
-                            pendingStation = null
-                            playStation(pending)
-                        }
-                    }
-                    .onFailure { err ->
-                        _uiState.update {
-                            it.copy(errorMessage = app.getString(R.string.error_playback, err.localizedMessage ?: "?"))
-                        }
-                    }
-            },
-            ContextCompat.getMainExecutor(app),
-        )
-    }
 
     private val playerListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -130,6 +105,10 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_READY) _uiState.update { it.copy(isLoading = false) }
+        }
+
         override fun onPlayerError(error: PlaybackException) {
             val mc = controller
             if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW && mc != null) {
@@ -139,86 +118,198 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             }
             val station = _uiState.value.currentStation
             if (!retriedOnce && station != null && !station.isRecording) {
-                // Stream URLs from YouTube expire; resolve a fresh one once before giving up.
+                // Stream URLs expire and live video IDs change; resolve fresh once before giving up.
                 retriedOnce = true
+                repo.clearResolution(station.key)
                 playStation(station)
                 return
             }
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    errorMessage = app.getString(
-                        R.string.error_playback,
-                        error.localizedMessage ?: error.errorCodeName,
-                    ),
+                    errorMessage = app.getString(R.string.error_playback, error.localizedMessage ?: error.errorCodeName),
                 )
             }
         }
     }
 
+    init {
+        connectController()
+        refreshRecordings()
+        viewModelScope.launch {
+            StreamRecorder.state.collect { rec -> _uiState.update { it.copy(recording = rec) } }
+        }
+        loadRadioShelves()
+        prefetchThumbnails()
+    }
+
+    private fun connectController() {
+        val token = SessionToken(app, ComponentName(app, RadioPlaybackService::class.java))
+        val future = MediaController.Builder(app, token).buildAsync()
+        controllerFuture = future
+        future.addListener(
+            {
+                runCatching { future.get() }
+                    .onSuccess { mc ->
+                        controller = mc
+                        _player.value = mc
+                        mc.addListener(playerListener)
+                        applyVideoTrackSelection(false)
+                        _uiState.update { it.copy(isPlaying = mc.isPlaying) }
+                        pendingStation?.let { pending ->
+                            pendingStation = null
+                            playStation(pending)
+                        }
+                    }
+                    .onFailure { err ->
+                        fail(app.getString(R.string.error_playback, err.localizedMessage ?: "?"))
+                    }
+            },
+            ContextCompat.getMainExecutor(app),
+        )
+    }
+
+    // region Discover data
+
+    fun loadRadioShelves() {
+        viewModelScope.launch {
+            for (shelf in RadioBrowser.Shelf.entries) {
+                if (_uiState.value.radioShelves[shelf]?.isNotEmpty() == true) continue
+                RadioBrowser.shelf(shelf).onSuccess { list ->
+                    _uiState.update { it.copy(radioShelves = it.radioShelves + (shelf to list)) }
+                }
+            }
+        }
+    }
+
+    /** Fetches artwork for search-based YouTube stations in the background, once, and caches it. */
+    private fun prefetchThumbnails() {
+        viewModelScope.launch {
+            delay(1500)
+            val missing = StationCatalog.stations.filter { it.searchQuery != null && it.key !in _uiState.value.thumbs }
+            for (station in missing) {
+                YouTubeRadioExtractor.searchLive(station.searchQuery!!).onSuccess { (url, thumb) ->
+                    repo.saveResolution(station.key, url, thumb)
+                    if (thumb != null) _uiState.update { it.copy(thumbs = it.thumbs + (station.key to thumb)) }
+                }
+                delay(700)
+            }
+        }
+    }
+
+    fun artworkFor(station: RadioStation): String? =
+        station.thumbnailUrl ?: _uiState.value.thumbs[station.key]
+
+    // endregion
+
     // region Playback
 
     fun playStation(station: RadioStation) {
+        if (_uiState.value.recording.isRecording && _uiState.value.currentStation?.key != station.key) {
+            stopRecording()
+        }
         _uiState.update {
             it.copy(
                 isLoading = true,
                 errorMessage = null,
                 currentStation = station,
                 nowPlayingTitle = station.name,
-                nowPlayingUploader = station.subtitle,
-                artworkUrl = station.thumbnailUrl,
-                canRecord = false,
+                nowPlayingSubtitle = station.subtitle,
+                artworkUrl = artworkFor(station),
+                isLive = station.isLive,
+                hasVideo = false,
             )
         }
         addRecent(station)
 
-        if (controller == null) {
+        val mc = controller
+        if (mc == null) {
             pendingStation = station
             return
         }
 
         playJob?.cancel()
         playJob = viewModelScope.launch {
-            val url = YouTubeRadioExtractor.resolveStationUrl(station).getOrElse {
-                fail(app.getString(R.string.error_no_live))
+            if (station.isInternetRadio) {
+                playInternetRadio(mc, station)
                 return@launch
             }
-            val resolved = YouTubeRadioExtractor.resolveStream(url).getOrElse { err ->
+
+            // 1. Which YouTube video to play.
+            val youtubeUrl: String
+            var thumb: String? = station.thumbnailUrl
+            if (station.youtubeUrl.isNotBlank()) {
+                youtubeUrl = station.youtubeUrl
+            } else {
+                val cached = repo.cachedResolution(station.key, maxAgeMs = 12 * 60 * 60 * 1000L)
+                if (cached != null) {
+                    youtubeUrl = cached.first
+                    thumb = cached.second
+                } else {
+                    val found = YouTubeRadioExtractor.searchLive(station.searchQuery.orEmpty()).getOrElse {
+                        fail(app.getString(R.string.error_no_live))
+                        return@launch
+                    }
+                    youtubeUrl = found.first
+                    thumb = found.second
+                    repo.saveResolution(station.key, found.first, found.second)
+                    found.second?.let { t -> _uiState.update { it.copy(thumbs = it.thumbs + (station.key to t)) } }
+                }
+            }
+
+            // 2. The stream itself.
+            val resolved = YouTubeRadioExtractor.resolveStream(youtubeUrl).getOrElse { err ->
                 fail(err.message ?: app.getString(R.string.error_stream))
                 return@launch
             }
-            val mc = controller ?: run {
-                fail(app.getString(R.string.error_player))
-                return@launch
-            }
-            lastResolved = resolved
 
-            val artwork = station.thumbnailUrl ?: resolved.thumbnailUrl
+            val artwork = thumb ?: resolved.thumbnailUrl
+            val title = station.name.ifBlank { resolved.title }
             val metadata = MediaMetadata.Builder()
-                .setTitle(station.name.ifBlank { resolved.title })
-                .setArtist(resolved.title)
+                .setTitle(title)
+                .setArtist(if (station.name.isBlank()) resolved.uploader else resolved.title)
                 .setArtworkUri(artwork?.toUri())
                 .build()
-
-            val itemBuilder = MediaItem.Builder()
+            val item = MediaItem.Builder()
                 .setUri(resolved.streamUrl)
                 .setMediaMetadata(metadata)
-            if (resolved.isLiveHls) itemBuilder.setMimeType(MimeTypes.APPLICATION_M3U8)
+                .apply { if (resolved.isLiveHls) setMimeType(MimeTypes.APPLICATION_M3U8) }
+                .build()
 
-            mc.setMediaItem(itemBuilder.build())
+            applyVideoTrackSelection(_uiState.value.showVideo)
+            mc.setMediaItem(item)
             mc.prepare()
             mc.play()
 
             _uiState.update {
                 it.copy(
-                    nowPlayingTitle = station.name.ifBlank { resolved.title },
-                    nowPlayingUploader = resolved.title,
+                    nowPlayingTitle = title,
+                    nowPlayingSubtitle = if (station.name.isBlank()) resolved.uploader else resolved.title,
                     artworkUrl = artwork,
-                    isLiveHls = resolved.isLiveHls,
-                    canRecord = true,
+                    isLive = resolved.isLiveHls,
+                    hasVideo = resolved.hasVideo,
                 )
             }
         }
+    }
+
+    private fun playInternetRadio(mc: MediaController, station: RadioStation) {
+        val url = station.streamUrl
+        val item = MediaItem.Builder()
+            .setUri(url)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(station.name)
+                    .setArtist(station.subtitle)
+                    .setArtworkUri(station.thumbnailUrl?.toUri())
+                    .build(),
+            )
+            .apply { if (url.substringBefore('?').endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }
+            .build()
+        mc.setMediaItem(item)
+        mc.prepare()
+        mc.play()
+        _uiState.update { it.copy(isLive = true, hasVideo = false, showVideo = false) }
     }
 
     private fun fail(message: String) {
@@ -232,34 +323,55 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             mc.playbackState == Player.STATE_IDLE || mc.playbackState == Player.STATE_ENDED ->
                 _uiState.value.currentStation?.let { st ->
                     if (st.isRecording) {
+                        mc.seekToDefaultPosition()
                         mc.prepare()
                         mc.play()
                     } else {
                         playStation(st)
                     }
                 }
-            else -> mc.play()
+            else -> {
+                // Live streams: jump back to the live edge after a pause.
+                if (mc.isCurrentMediaItemLive) mc.seekToDefaultPosition()
+                mc.play()
+            }
         }
     }
 
     fun stopPlayback() {
+        if (_uiState.value.recording.isRecording) stopRecording()
         playJob?.cancel()
         controller?.stop()
         controller?.clearMediaItems()
-        lastResolved = null
         _uiState.update {
             it.copy(
                 currentStation = null,
                 isPlaying = false,
                 isLoading = false,
-                canRecord = false,
+                hasVideo = false,
+                showVideo = false,
                 errorMessage = null,
             )
         }
     }
 
+    fun setShowVideo(show: Boolean) {
+        applyVideoTrackSelection(show)
+        _uiState.update { it.copy(showVideo = show) }
+    }
+
+    /** Video tracks are only downloaded while the video is on screen, to save data. */
+    private fun applyVideoTrackSelection(enabled: Boolean) {
+        val mc = controller ?: return
+        mc.trackSelectionParameters = mc.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, !enabled)
+            .build()
+    }
+
     fun dismissError() {
         _uiState.update { it.copy(errorMessage = null) }
+        StreamRecorder.clearError()
     }
 
     // endregion
@@ -271,33 +383,34 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
         if (trimmed.isBlank()) return
 
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            val isYoutube = trimmed.contains("youtube.com") || trimmed.contains("youtu.be")
             playStation(
                 RadioStation(
                     id = "custom_${trimmed.hashCode()}",
                     name = "",
                     subtitle = trimmed,
-                    youtubeUrl = trimmed,
-                    thumbnailUrl = com.jack.youtuberadio.data.youtubeThumb(trimmed),
+                    youtubeUrl = if (isYoutube) trimmed else "",
+                    streamUrl = if (isYoutube) "" else trimmed,
+                    thumbnailUrl = youtubeThumb(trimmed),
                 ),
             )
             return
         }
 
+        _uiState.update { it.copy(isSearching = true, errorMessage = null) }
         viewModelScope.launch {
-            _uiState.update { it.copy(isSearching = true, errorMessage = null) }
+            val radio = launch {
+                RadioBrowser.search(trimmed).onSuccess { list ->
+                    _uiState.update { it.copy(radioResults = list) }
+                }
+            }
             YouTubeRadioExtractor.searchYouTube(trimmed, _uiState.value.liveOnly)
-                .onSuccess { results ->
-                    _uiState.update { it.copy(isSearching = false, hasSearched = true, searchResults = results) }
-                }
+                .onSuccess { results -> _uiState.update { it.copy(searchResults = results) } }
                 .onFailure { err ->
-                    _uiState.update {
-                        it.copy(
-                            isSearching = false,
-                            hasSearched = true,
-                            errorMessage = err.message ?: app.getString(R.string.error_search),
-                        )
-                    }
+                    _uiState.update { it.copy(errorMessage = err.message ?: app.getString(R.string.error_search)) }
                 }
+            radio.join()
+            _uiState.update { it.copy(isSearching = false, hasSearched = true) }
         }
     }
 
@@ -306,23 +419,19 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearSearch() {
-        _uiState.update { it.copy(searchResults = emptyList(), hasSearched = false) }
+        _uiState.update { it.copy(searchResults = emptyList(), radioResults = emptyList(), hasSearched = false) }
     }
 
     // endregion
 
     // region Library
 
-    fun isFavorite(station: RadioStation): Boolean =
-        _uiState.value.favorites.any { it.key == station.key }
-
     fun toggleFavorite(station: RadioStation) {
         val current = _uiState.value.favorites
-        val toSave = if (station.name.isBlank()) {
-            station.copy(name = _uiState.value.nowPlayingUploader.ifBlank { station.subtitle })
-        } else {
-            station
-        }
+        val toSave = station.copy(
+            name = station.name.ifBlank { _uiState.value.nowPlayingTitle.ifBlank { station.subtitle } },
+            thumbnailUrl = station.thumbnailUrl ?: artworkFor(station),
+        )
         val updated = if (current.any { it.key == station.key }) {
             current.filterNot { it.key == station.key }
         } else {
@@ -349,25 +458,21 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     // region Recording
 
     fun startRecording() {
-        val resolved = lastResolved ?: return
-        val station = _uiState.value.currentStation ?: return
-        RecordingService.start(
-            app,
-            url = resolved.streamUrl,
-            title = station.name.ifBlank { resolved.title },
-            isHls = resolved.isLiveHls,
-            ext = resolved.fileExtension,
-        )
+        val state = _uiState.value
+        if (state.currentStation == null || state.currentStation.isRecording) return
+        StreamRecorder.start(app, state.nowPlayingTitle.ifBlank { state.currentStation.name })
+        // Make sure audio is flowing so there is something to record.
+        controller?.let { if (!it.isPlaying) it.play() }
     }
 
     fun stopRecording() {
-        RecordingService.stop(app)
+        StreamRecorder.stop(app) { refreshRecordings() }
     }
 
     fun refreshRecordings() {
         viewModelScope.launch {
             val files = withContext(Dispatchers.IO) {
-                RecordingService.recordingsDir(app)
+                StreamRecorder.recordingsDir(app)
                     .listFiles()
                     .orEmpty()
                     .filter { it.isFile && it.length() > 0 }
@@ -383,12 +488,13 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             fail(app.getString(R.string.error_player))
             return
         }
+        if (_uiState.value.recording.isRecording) stopRecording()
         playJob?.cancel()
-        lastResolved = null
         val station = RadioStation(
             id = RadioStation.RECORDING_PREFIX + file.path.hashCode(),
             name = file.name,
             subtitle = app.getString(R.string.tab_recordings),
+            isLive = false,
         )
         mc.setMediaItem(
             MediaItem.Builder()
@@ -402,11 +508,12 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 currentStation = station,
                 nowPlayingTitle = file.name,
-                nowPlayingUploader = station.subtitle,
+                nowPlayingSubtitle = station.subtitle,
                 artworkUrl = null,
-                isLiveHls = false,
+                isLive = false,
+                hasVideo = false,
+                showVideo = false,
                 isLoading = false,
-                canRecord = false,
                 errorMessage = null,
             )
         }
@@ -458,6 +565,7 @@ class RadioViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         controller?.removeListener(playerListener)
         controller = null
+        _player.value = null
         controllerFuture?.let { MediaController.releaseFuture(it) }
         super.onCleared()
     }

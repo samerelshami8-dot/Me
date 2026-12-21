@@ -42,11 +42,14 @@ data class RadioStation(
     val subtitle: String,
     val youtubeUrl: String = "",
     val searchQuery: String? = null,
+    /** Direct audio stream of an internet radio station (not YouTube). */
+    val streamUrl: String = "",
     val thumbnailUrl: String? = null,
     val category: StationCategory? = null,
     val isLive: Boolean = true,
 ) {
-    val key: String get() = youtubeUrl.ifBlank { "q:" + (searchQuery ?: id) }
+    val key: String get() = streamUrl.ifBlank { youtubeUrl.ifBlank { "q:" + (searchQuery ?: id) } }
+    val isInternetRadio: Boolean get() = streamUrl.isNotBlank()
     val isRecording: Boolean get() = id.startsWith(RECORDING_PREFIX)
 
     companion object {
@@ -60,7 +63,7 @@ data class ResolvedStream(
     val streamUrl: String,
     val isLiveHls: Boolean,
     val thumbnailUrl: String?,
-    val fileExtension: String,
+    val hasVideo: Boolean,
 )
 
 data class RecordingFile(

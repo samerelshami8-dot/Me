@@ -14,24 +14,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 
 private val DarkColors = darkColorScheme(
-    primary = Color(0xFFFF5A5F),
+    primary = Color(0xFFFF4D57),
     onPrimary = Color(0xFF2B0003),
     primaryContainer = Color(0xFF5C1418),
     onPrimaryContainer = Color(0xFFFFDAD9),
     secondary = Color(0xFFFFB86B),
     onSecondary = Color(0xFF2E1500),
     tertiary = Color(0xFF8AB4FF),
-    background = Color(0xFF0E0F13),
-    onBackground = Color(0xFFE8E8EE),
-    surface = Color(0xFF0E0F13),
-    onSurface = Color(0xFFE8E8EE),
-    surfaceVariant = Color(0xFF22252E),
-    onSurfaceVariant = Color(0xFFB4B7C2),
-    surfaceContainer = Color(0xFF17191F),
-    surfaceContainerHigh = Color(0xFF1D2027),
-    surfaceContainerHighest = Color(0xFF252830),
-    surfaceContainerLow = Color(0xFF13151A),
-    outline = Color(0xFF3A3D47),
+    background = Color(0xFF121212),
+    onBackground = Color(0xFFFFFFFF),
+    surface = Color(0xFF121212),
+    onSurface = Color(0xFFFFFFFF),
+    surfaceVariant = Color(0xFF2A2A2A),
+    onSurfaceVariant = Color(0xFFB3B3B3),
+    surfaceContainer = Color(0xFF181818),
+    surfaceContainerHigh = Color(0xFF212121),
+    surfaceContainerHighest = Color(0xFF2A2A2A),
+    surfaceContainerLow = Color(0xFF151515),
+    outline = Color(0xFF3E3E3E),
 )
 
 private val LightColors = lightColorScheme(
@@ -50,7 +50,10 @@ private val LightColors = lightColorScheme(
 private val AppTypography = Typography().let { t ->
     t.copy(
         headlineMedium = t.headlineMedium.copy(fontWeight = FontWeight.Bold),
+        headlineLarge = t.headlineLarge.copy(fontWeight = FontWeight.ExtraBold),
+        headlineSmall = t.headlineSmall.copy(fontWeight = FontWeight.Bold),
         titleLarge = t.titleLarge.copy(fontWeight = FontWeight.Bold),
+        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.Bold),
     )
 }
 
